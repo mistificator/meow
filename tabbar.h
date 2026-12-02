@@ -13,6 +13,7 @@ public:
     int maximumTabSize() const;
 
 protected:
+    void paintEvent(QPaintEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
     QSize tabSizeHint(int index) const override;
     QSize minimumSizeHint() const override;

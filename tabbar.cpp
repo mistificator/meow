@@ -1,8 +1,11 @@
 #include "tabbar.h"
+#include "webpage.h"
 #include <QEvent>
 #include <QApplication>
 #include <QResizeEvent>
 #include <QDebug>
+#include <QPainter>
+#include <QStyleOption>
 
 TabBar::TabBar(QWidget *_parent)
     : QTabBar(_parent), cached_height(-1), max_tab_size(200)
@@ -26,9 +29,43 @@ int TabBar::maximumTabSize() const
     return max_tab_size;
 }
 
-void TabBar::tabLayoutChange()
+void TabBar::paintEvent(QPaintEvent *event)
 {
-    updateGeometry();
+    QPainter painter(this);
+    QStyleOptionTab opt;
+    for (int i = 0; i < count(); ++i)
+    {
+        const QRect rect = tabRect(i);
+        if (rect.isEmpty())
+            continue;
+
+        initStyleOption(&opt, i);
+
+        if (QTabWidget *tw = qobject_cast<QTabWidget *>(parentWidget()))
+        {
+            if (WebPage *page = dynamic_cast<WebPage *>(tw->widget(i)))
+            {
+                if (page->privacyMode() == SettingsPage::IncognitoPrivacy)
+                {
+                    style()->drawControl(QStyle::CE_TabBarTabShape, &opt, &painter);
+
+                    painter.save();
+                    painter.setPen(Qt::NoPen);
+                    painter.setBrush(QColor(120, 120, 180, 100));
+                    painter.drawRect(rect);
+                    painter.restore();
+
+                    opt.palette.setColor(QPalette::ButtonText, Qt::white);
+                    opt.palette.setColor(QPalette::WindowText, Qt::white);
+                    style()->drawControl(QStyle::CE_TabBarTabLabel, &opt, &painter);
+
+                    continue;
+                }
+            }
+        }
+
+        style()->drawControl(QStyle::CE_TabBarTab, &opt, &painter);
+    }
 }
 
 bool TabBar::eventFilter(QObject *watched, QEvent *event)
@@ -45,6 +82,11 @@ QSize TabBar::minimumSizeHint() const
 {
     QSize sz = QTabBar::minimumSizeHint();
     return QSize(0, qMax(sz.height(), 28));
+}
+
+void TabBar::tabLayoutChange()
+{
+    updateGeometry();
 }
 
 QSize TabBar::tabSizeHint(int index) const
