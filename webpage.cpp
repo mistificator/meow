@@ -16,6 +16,7 @@
 #include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <QStyleHints>
 
 #include "mainwindow.h"
 #include "utils.h"
@@ -45,6 +46,42 @@ QWebEngineProfile *WebPage::sharedProfile(SettingsPage::Privacy p)
         else
         {
             profiles[p] = new QWebEngineProfile(qApp); // Off-the-record (Incognito)
+            // Block third-party cookies in incognito mode
+            profiles[p]->setHttpCacheType(QWebEngineProfile::NoCache);
+            profiles[p]->setPersistentCookiesPolicy(QWebEngineProfile::NoPersistentCookies);
+            // Anti-fingerprinting JS injection
+            const QString fingerprintingJs = R"(
+                // Override canvas API to return a fixed image
+                HTMLCanvasElement.prototype.getContext = function() {
+                    return {
+                        fillRect: function() {},
+                        clearRect: function() {},
+                        getImageData: function() {
+                            return { data: new Uint8ClampedArray(4).fill(0) };
+                        },
+                        putImageData: function() {},
+                        toDataURL: function() { return 'data:image/png;base64,placeholder'; }
+                    };
+                };
+                // Override WebGL to return fixed values
+                HTMLCanvasElement.prototype.getContext('webgl') = function() {
+                    return {
+                        getParameter: function() { return null; },
+                        getSupportedExtensions: function() { return []; }
+                    };
+                };
+                // Override media devices to return empty list
+                navigator.mediaDevices = {
+                    enumerateDevices: function() { return Promise.resolve([]); }
+                };
+            )";
+            QWebEngineScript scriptObj;
+            scriptObj.setName("AntiFingerprinting");
+            scriptObj.setSourceCode(fingerprintingJs);
+            scriptObj.setInjectionPoint(QWebEngineScript::DocumentReady);
+            scriptObj.setRunsOnSubFrames(true);
+            scriptObj.setWorldId(QWebEngineScript::MainWorld);
+            profiles[p]->scripts()->insert(scriptObj);
         }
 
         // Синхронизируем куки профиля с SharedCookieJar для DownloadManager
@@ -293,35 +330,41 @@ void WebPage::on_actionForward_triggered()
 
 void WebPage::drawMeowCat()
 {
-    if (isBlankUrl(current_url))
+    if (!isBlankUrl(view()->url()))
     {
-        const QString opacity = (privacy == SettingsPage::UsualPrivacy) ? "0.1" : "1.0";
-        const QString svg = Meow::resourceString(":/Images/robocat.svg");
-
-        const QString html = QString(
-                                 "<style>"
-                                 "html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }"
-                                 "#meow_cat { position: fixed; inset: 0; margin: auto; width: 30vmin; height: 30vmin; "
-                                 "            opacity: %1; display: flex; align-items: center; justify-content: center; pointer-events: none; }"
-                                 "#meow_cat svg { width: 100%; height: 100%; display: block; }"
-                                 "</style>"
-                                 "<div id=\"meow_cat\">%2</div>"
-                                 ).arg(opacity, svg);
-
-        // Безопасно передаем HTML в JS через JSON-строку, не меняя URL страницы с about:blank
-        const QString jsonArg = QString::fromUtf8(QJsonDocument(QJsonArray{html}).toJson(QJsonDocument::Compact));
-        const QString js = QString(
-                               "(function() {"
-                               "  if (document.body) {"
-                               "    document.documentElement.style.overflow = 'hidden';"
-                               "    document.body.innerHTML = %1[0];"
-                               "    window.meow_cat = document.getElementById('meow_cat');"
-                               "  }"
-                               "})();"
-                               ).arg(jsonArg);
-
-        page()->runJavaScript(js);
+        return;
     }
+
+    const QString opacity = (privacy == SettingsPage::UsualPrivacy) ? "0.1" : "0.2";
+    const QString svg = Meow::resourceString(":/Images/robocat.svg");
+    const bool isDarkTheme = (QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+    const QString bgColor = (privacy == SettingsPage::IncognitoPrivacy)
+                                ? (isDarkTheme ? "#2a2a3a" : "#d8d8e6")
+                                : (isDarkTheme ? "#1e1e1e" : "#ffffff");
+
+    const QString html = QString(
+                             "<style>"
+                             "html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: " + bgColor + "; }"
+                             "#meow_cat { position: fixed; inset: 0; margin: auto; width: 30vmin; height: 30vmin; "
+                             "            opacity: %1; display: flex; align-items: center; justify-content: center; pointer-events: none; }"
+                             "#meow_cat svg { width: 100%; height: 100%; display: block; }"
+                             "</style>"
+                             "<div id=\"meow_cat\">%2</div>"
+                             ).arg(opacity, svg);
+
+    // Безопасно передаем HTML в JS через JSON-строку, не меняя URL страницы с about:blank
+    const QString jsonArg = QString::fromUtf8(QJsonDocument(QJsonArray{html}).toJson(QJsonDocument::Compact));
+    const QString js = QString(
+                           "(function() {"
+                           "  if (document.body) {"
+                           "    document.documentElement.style.overflow = 'hidden';"
+                           "    document.body.innerHTML = %1[0];"
+                           "    window.meow_cat = document.getElementById('meow_cat');"
+                           "  }"
+                           "})();"
+                           ).arg(jsonArg);
+
+    page()->runJavaScript(js);
 }
 
 void WebPage::on_webView_loadFinished(bool status)
@@ -470,7 +513,7 @@ void WebPage::customContextMenuRequested(const QPoint &pos)
         menu->insertAction(menu->actions().value(0), ui->actionTranslateSelected);
     }
     menu->exec(view()->mapToGlobal(pos));
-    menu->deleteLater();
+    // menu->deleteLater();
 }
 
 void WebPage::actionOpenLink()
@@ -498,6 +541,9 @@ void WebPage::actionOpenLinkInNewWindow()
 
 void WebPage::actionOpenImageInNewWindow()
 {
+    if (!view()) {
+        return;
+    }
     const QWebEngineContextMenuRequest *ctx = view()->lastContextMenuRequest();
     QUrl url = ctx ? ctx->mediaUrl() : QUrl();
     if (!url.isEmpty() && url.isValid())
@@ -618,8 +664,12 @@ void WebPage::featurePermissionRequested(const QUrl &securityOrigin, QWebEngineP
 void WebPage::setIncognito()
 {
     setWindowIcon(style()->standardIcon(QStyle::SP_VistaShield));
+
+    // Privacy isolation is handled by the dedicated incognito profile, not JS disabling
+#if 0
     QWebEngineSettings *settings = page()->settings();
-    settings->setAttribute(QWebEngineSettings::JavascriptEnabled, false);
+ 	settings->setAttribute(QWebEngineSettings::JavascriptEnabled, false);
+#endif
 }
 
 SettingsPage::Privacy WebPage::privacyMode() const

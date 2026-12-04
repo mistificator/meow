@@ -170,17 +170,16 @@ void MainWindow::newWindow(SettingsPage::Privacy p)
 
 void MainWindow::newWindowLink(QUrl url)
 {
-    if (last_page == nullptr)
+    SettingsPage::Privacy privacy = SettingsPage::UsualPrivacy;
+    if (WebPage *webpage = dynamic_cast<WebPage *>(sender()))
     {
-        SettingsPage::Privacy privacy = SettingsPage::UsualPrivacy;
-        if (WebPage *webpage = dynamic_cast<WebPage *>(sender()))
-        {
-            privacy = webpage->privacyMode();
-        }
-        newWindow(privacy);
+        privacy = webpage->privacyMode();
     }
-    last_page->load(url);
-    last_page = nullptr;
+    newWindow(privacy);
+    if (last_page) {
+        last_page->load(url);
+        last_page = nullptr;
+    }
 }
 
 void MainWindow::linkHovered(const QString &link, const QString &, const QString &)
